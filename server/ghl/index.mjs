@@ -6,7 +6,8 @@
 //
 // ghl.call(opId, { c, resourceId, path, query, body, companyId }): opId is always the first argument and a string
 // literal from ghl-docs-search; path fills the operation's {params}; query and body are plain objects; companyId (agency
-// installs) mints the location token. Returns the parsed JSON; throws a typed GhlError on any failure.
+// installs) mints the location token; idempotencyKey (only operations ghl-docs-search marks [idempotencyKey]) is one
+// string per action, passed again on a retry of it. Returns the parsed JSON; throws a typed GhlError on any failure.
 // ghl.external(c, locationId, url, init, { accountId }): a third-party API through the platform's outbound proxy.
 // ghl.install: the install lifecycle for the platform routes in server/index.mjs only. No token, session or base URL
 // is exported anywhere.
