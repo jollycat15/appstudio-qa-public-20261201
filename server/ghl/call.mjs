@@ -11,6 +11,10 @@ import { missingScope } from './scopes.mjs'
 
 const GHL_API_VERSION = 'v3'
 const CALL_TIMEOUT_MS = 30000
+// An operation that requires an Idempotency-Key does its work before it answers (a Managed Agent execute runs the whole
+// agent turn), so it gets the longer limit.
+const IDEMPOTENT_CALL_TIMEOUT_MS = 120000
+const MAX_IDEMPOTENCY_KEY_LENGTH = 128
 const OPERATIONS = registry.operations
 const KNOWN_SCOPES = Array.from(new Set(Object.values(OPERATIONS).flatMap((op) => op.scopes || [])))
 
@@ -102,7 +106,7 @@ async function readBody(res) {
   }
 }
 
-/** ghl.call(opId, { c, resourceId, path, query, body, companyId }): see server/ghl/index.mjs. */
+/** ghl.call(opId, { c, resourceId, path, query, body, companyId, idempotencyKey }): see server/ghl/index.mjs. */
 export async function call(opId, options) {
   const o = options || {}
   const op = operationOf(opId)
@@ -127,6 +131,16 @@ export async function call(opId, options) {
   }
   if (o.body !== undefined && (op.method === 'GET' || op.method === 'HEAD')) {
     throw fail('app_bug', opId, { hint: opId + ' is a ' + op.method + ' call and takes no body; use query for parameters' })
+  }
+  // Only an operation that requires an Idempotency-Key reads idempotencyKey; every other call ignores it. The app's own
+  // key makes its retry of the same action safe; without one a fresh key per call still covers the refresh retry below.
+  let idempotencyKey
+  if (op.idempotencyKey) {
+    idempotencyKey = o.idempotencyKey === undefined || o.idempotencyKey === null ? crypto.randomUUID() : o.idempotencyKey
+    // Printable ASCII only: anything else would make Headers.set throw after the session work.
+    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH || /[^\x20-\x7E]/.test(idempotencyKey)) {
+      throw fail('app_bug', opId, { hint: 'idempotencyKey must be a non-empty printable-ASCII string of at most ' + MAX_IDEMPOTENCY_KEY_LENGTH + ' characters' })
+    }
   }
   const env = getEnv(c)
   const url = ghlApiBase(env) + fillPath(op, o.path, opId) + queryString(o.query)
@@ -197,14 +211,16 @@ export async function call(opId, options) {
   }
 
   const body = o.body === undefined ? undefined : JSON.stringify(o.body)
+  const timeoutMs = op.idempotencyKey ? IDEMPOTENT_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS
   const send = async (token) => {
     const headers = new Headers()
     headers.set('Authorization', 'Bearer ' + token)
     headers.set('Version', GHL_API_VERSION)
     headers.set('Accept', 'application/json')
     if (body !== undefined) headers.set('Content-Type', 'application/json')
+    if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
     try {
-      return await fetch(url, { method: op.method, headers, body, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) })
+      return await fetch(url, { method: op.method, headers, body, signal: AbortSignal.timeout(timeoutMs) })
     } catch (err) {
       throw fail('upstream', opId, {})
     }

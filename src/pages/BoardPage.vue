@@ -125,3 +125,4 @@ const columns = computed(() => (isMobile.value ? allColumns.filter((c) => ['name
     </AppSection>
   </AppPage>
 </template>
+<!-- rules-prot-1 -->
